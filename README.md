@@ -1,194 +1,236 @@
 # Alpaca Backtest Framework
 
-Python backtesting framework for algorithmic trading strategies using historical data from the Alpaca Markets API. Strategies are simulated using the [Backtrader](https://www.backtrader.com/) engine.
+Python backtesting framework for algorithmic trading strategies using historical data from the Alpaca Markets API. Strategies are simulated using the [Backtrader](https://www.backtrader.com/) engine with support for both daily and intraday (1-minute) data.
 
 ## Features
 
-- **6 Built-in Strategies**: DCA, Buy & Hold, Trend Following, Mean Reversion, Dinámica, Tactical Trend Dip
-- **Multi-Asset Analysis**: Compare strategies across multiple assets simultaneously
-- **Comprehensive Metrics**: Sharpe ratio, max drawdown, total return, order count, and more
-- **CSV Export**: Automatic export of results for further analysis
-- **Flexible CLI**: Three distinct modes for different analysis needs
+- **3 Active Strategies**: DCA (baseline), Buy & Hold (baseline), Gestión Activa (intraday volatility bands)
+- **Multi-Asset Comparison**: Run all strategies across multiple assets in parallel
+- **Multi-Timeframe Support**: Daily strategies + intraday strategies with daily trend filters
+- **Comprehensive Metrics**: Sharpe ratio, CAGR, Calmar ratio, max drawdown, delta metrics vs baselines
+- **Trade Analytics**: Detailed entry/exit logs for intraday strategies
+- **SQLite Caching**: Persistent cache eliminates redundant API calls (2.6GB cache)
+- **Parallel Execution**: ProcessPoolExecutor for fast multi-asset backtests
+- **Chart Generation**: Automated equity curves and drawdown charts
 
 ## Requirements
 
-- Python 3.11+
-- Dependencies: `alpaca-py`, `backtrader`, `pandas`, `matplotlib`
+- Python 3.13+
+- Dependencies listed in `requirements.txt`
 
 ## Installation
 
 1. Clone the repository
-2. Install dependencies (no requirements.txt - install manually):
+2. Install dependencies:
    ```bash
-   pip install alpaca-py backtrader pandas matplotlib
+   pip install -r requirements.txt
    ```
 3. Create `local_settings.py` with your Alpaca credentials:
    ```python
-   ALPACA_API_KEY = "your_key"
-   ALPACA_SECRET_KEY = "your_secret"
+   alpaca_paper = {
+       "api_key": "your_key",
+       "api_secret": "your_secret"
+   }
    ```
 
 ## Usage
 
-The framework provides three subcommands for different analysis scenarios:
+### Compare-Multi Mode (Primary Command)
 
-### 1. Single Strategy Mode
+Compare all strategies across multiple assets with optional parallel execution.
 
-Run a single strategy on a single asset.
-
+**Basic usage:**
 ```bash
-python main.py single --symbol SPY --strategy dca --start 2016-01-01 --end 2026-01-01
+python main.py compare-multi --start 2016-01-01 --end 2026-01-01
 ```
 
-**Available strategies**: `dca`, `bnh`, `trendfollowing`, `meanreversion`, `dinamica`, `tacticaltrenddip`
+Runs all strategies on 23 default assets: SPY, QQQ, IWM, GLD, TLT, XLE, AAPL, AMD, BKNG, RCL, CCL, EXPE, NCLH, MMYT, TNL, LIND, TRIP, DAL, AAL, H, IHG
 
-**Optional flags**:
-- `--plot`: Show matplotlib chart at end
+**Parallel execution (recommended):**
+```bash
+python main.py compare-multi --parallel --start 2016-01-01 --end 2026-01-01
+```
+
+Uses ProcessPoolExecutor with CPU count workers. Pre-fetches all data to avoid cache conflicts.
+
+**Custom symbols:**
+```bash
+python main.py compare-multi --symbols SPY QQQ AAPL --parallel
+```
+
+**Available flags:**
+- `--symbols`: List of ticker symbols (default: 23 assets)
+- `--parallel`: Enable parallel execution (faster for multiple symbols)
+- `--start`: Start date YYYY-MM-DD (default: 2016-01-01)
+- `--end`: End date YYYY-MM-DD (default: 2026-01-01)
 - `--cash`: Initial cash (default: 10000)
-- `--commission`: Commission percentage (default: 0.02%)
-- `--slippage`: Slippage percentage (default: 0.03%)
+- `--commission`: Commission rate (default: 0.0002 = 0.02%)
+- `--slippage`: Slippage rate (default: 0.0003 = 0.03%)
+- `--refresh-cache`: Force refresh from API, bypass cache
+- `--strategies`: Filter to specific strategies (default: all)
 
-**Example**:
-```bash
-python main.py single --symbol AAPL --strategy dinamica --plot --cash 50000
-```
+**Output:**
+- **Terminal**: Per-asset comparison tables + multi-asset summary
+- **CSV**: `global_comparison/comparison_results.csv` with all metrics + delta columns vs baselines
+- **Trade logs**: `global_comparison/all_trades.csv` with entry/exit details
+- **Charts**:
+  - `charts/portfolio_{SYMBOL}_{START}_{END}_{TIMESTAMP}.png` - Equity curves
+  - `drawdown_charts/drawdown_{SYMBOL}_{START}_{END}_{TIMESTAMP}.png` - Drawdown charts
 
-### 2. Compare-Single Mode
+## Active Strategies
 
-Compare all 6 strategies on a single asset.
+### DCA (Dollar-Cost Averaging) - Baseline
+**Timeframe:** Daily
+**Type:** Passive
 
-```bash
-python main.py compare-single --symbol SPY --start 2016-01-01 --end 2026-01-01
-```
+Spreads initial cash evenly across all months. Buys a fixed amount on the first trading day of each month regardless of price. Provides baseline performance for cost-averaging approach.
 
-**Output**:
-- Terminal: Comparison table showing all metrics
-- Charts: 2 matplotlib charts (portfolio value + drawdown)
-- CSV: Timestamped daily exposure CSV in `csv_output/` directory
+### Buy & Hold - Baseline
+**Timeframe:** Daily
+**Type:** Passive
 
-**Example**:
-```bash
-python main.py compare-single --symbol QQQ --cash 25000
-```
+Invests 99.5% of capital on the first available trading day and holds the position indefinitely. Provides baseline performance for long-term buy-and-hold approach.
 
-### 3. Compare-Multi Mode
+### Gestión Activa (Intraday Volatility Bands)
+**Timeframe:** 1-minute intraday + daily trend filter
+**Type:** Active swing trading
 
-Compare all 6 strategies across multiple assets (default: 8 assets).
+**Strategy Logic:**
+- **Daily trend filter**: Only enters when price > 200-day SMA (bull market)
+- **Intraday entry**: Buys dips when price touches lower volatility band (SMA - ATR × multiplier)
+- **Preferred window**: European market close (10:30-12:00 ET) for best dip opportunities
+- **Swing exit**: Holds multi-day positions until +6% profit target
+- **Risk management**: ATR-based position sizing (15% portfolio risk per trade)
+- **No stop loss**: Trusts mean reversion during bull markets
 
-```bash
-python main.py compare-multi
-```
+**Performance characteristics:**
+- Best on volatile mean-reverting assets (travel, cruise stocks)
+- Poor on secular growth trends (tech stocks, ETFs)
+- Requires intraday data (1-minute bars)
+- Multi-timeframe: uses daily SMA200 + minute bands
 
-**Default assets**: SPY, QQQ, IWM, GLD, TLT, AAPL, AMD, XLE
+See `strategies/intraday_volatility_bands.py` for full implementation.
 
-**Custom asset list**:
-```bash
-python main.py compare-multi --symbols SPY QQQ AAPL MSFT
-```
+## Deprecated Strategies
 
-**Output**:
-- Terminal: Per-asset comparison tables + multi-asset summary table
-- CSV: Appends results to `global_comparison/comparison_results.csv` (cumulative file)
+Experimental strategies moved to `strategies/deprecated/`:
+- tacticalmonthly.py - DCA Táctico (replaced)
+- tacticalatrmonthly.py - Corrección Táctica (underperformed)
+- tactical_volume_dca.py - Volume Correction DCA (underperformed)
+- Plus 10 earlier experiments
 
-**Note**: `--plot` flag is ignored in multi-asset mode to avoid opening too many windows.
-
-## Strategies
-
-### DCA (Dollar-Cost Averaging)
-Spreads initial cash evenly across all months. Buys a fixed amount on the first trading day of each month regardless of price.
-
-### Buy & Hold
-Invests 99.5% of capital on the first available trading day and holds the position indefinitely.
-
-### Trend Following
-Dynamic monthly redistribution strategy with trend filters:
-- Only enters when price > 200 SMA and 50 SMA > 200 SMA
-- Requires MACD momentum confirmation
-- RSI strength filter (50-70 range)
-- One entry maximum per month
-
-### Mean Reversion
-Buys dips during uptrends using RSI oversold signals:
-- Trend filter: Price must be above 200 SMA
-- Entry trigger: RSI < 30 (oversold)
-- Dynamic monthly budget redistribution
-
-### Dinámica
-Enhanced DCA with tactical timing signals (currently in development).
-
-### Tactical Trend Dip
-Progressive capital deployment using technical signals:
-- Avoids buying during weak macro trends
-- Buys pullbacks inside uptrends (RSI < 40)
-- Adds on renewed momentum (MACD crossover)
-- Adds on breakout strength (60-day high break)
+See `strategies/deprecated/README.md` for details.
 
 ## Output Files
 
-### Daily Exposure CSV (compare-single mode)
-Location: `csv_output/comparison_exposure_{SYMBOL}_{START}_{END}_{TIMESTAMP}.csv`
+All output directories are created/cleared automatically on each run.
 
-Columns: `date`, `strategy`, `portfolio_value`, `available_cash`, `exposure`, `cash_pct`, `exposure_pct`, `amount_moved`
+### Comparison Results CSV
+**Location:** `global_comparison/comparison_results.csv`
 
-### Summary Results CSV (compare-multi mode)
-Location: `global_comparison/comparison_results.csv`
+**Columns:**
+- Asset metadata: `asset`, `type`, `category`
+- Core metrics: `strategy`, `final_value`, `total_return_pct`, `cagr_pct`, `sharpe_ratio`, `max_drawdown_pct`, `calmar_ratio`, `unused_cash`, `order_count`, `rentabilidad_total_pct`
+- Delta metrics (vs baselines): `*_vs_bnh`, `*_vs_dca` suffixes for all core metrics
 
-Columns: `asset`, `strategy`, `final_value`, `total_return_pct`, `sharpe_ratio`, `max_drawdown_pct`, `unused_cash`, `order_count`
+**Example:** `cagr_pct_vs_bnh` = strategy CAGR - Buy & Hold CAGR
 
-**Note**: This file uses append mode, accumulating results across multiple runs for benchmarking.
+### Trade Analytics CSV
+**Location:** `global_comparison/all_trades.csv`
+
+**Columns:** `symbol`, `strategy`, `direction`, `entry_time`, `exit_time`, `entry_price`, `exit_price`, `position_size`, `cash_deployed`, `cumulative_shares`, `cumulative_exposure`, `remaining_cash`, `total_portfolio_value`, `pnl_dollars`, `pnl_pct`, `trade_status`, `exit_reason`, `hold_duration_days`, `stop_price`
+
+Generated by strategies using `TradeTrackingMixin` (e.g., Gestión Activa).
+
+### Charts
+**Portfolio value charts:** `charts/portfolio_{SYMBOL}_{START}_{END}_{TIMESTAMP}.png`
+**Drawdown charts:** `drawdown_charts/drawdown_{SYMBOL}_{START}_{END}_{TIMESTAMP}.png`
+
+Time-series equity curves and drawdown visualizations for all strategies on each symbol.
 
 ## Examples
 
-**Test a new strategy on SPY**:
+**Run full multi-asset benchmark (23 assets, parallel):**
 ```bash
-python main.py single --symbol SPY --strategy tacticaltrenddip --plot
+python main.py compare-multi --parallel --start 2016-01-01 --end 2026-01-01
 ```
 
-**Compare all strategies on a single asset**:
+**Compare strategies on tech stocks:**
 ```bash
-python main.py compare-single --symbol AAPL --start 2020-01-01 --end 2024-01-01
+python main.py compare-multi --symbols AAPL MSFT GOOGL AMD --parallel
 ```
 
-**Run full multi-asset benchmark**:
+**Test single symbol (faster):**
 ```bash
-# Clear previous results
-rm global_comparison/comparison_results.csv
-
-# Run comparison on all 8 default assets
-python main.py compare-multi
+python main.py compare-multi --symbol SPY --start 2020-01-01 --end 2024-01-01
 ```
 
-**Custom multi-asset comparison**:
+**Analyze trade details:**
 ```bash
-python main.py compare-multi --symbols SPY QQQ IWM --cash 50000
+# After running compare-multi
+python scripts/analyze_trades.py SPY
+```
+
+**Force cache refresh:**
+```bash
+python main.py compare-multi --symbol SPY --refresh-cache
 ```
 
 ## Architecture
 
 ```
-main.py                        # CLI entry point with subcommand routing
-config.py                      # Constants and Alpaca client factory
-local_settings.py              # Alpaca API credentials (gitignored)
+main.py                          # CLI entry point (thin router)
+commands.py                      # Orchestrator for compare-multi workflow
+config.py                        # Constants and Alpaca client factory
+local_settings.py                # Alpaca API credentials (gitignored)
 
 backtesting/
-  runner.py                    # Single-strategy execution
-  data_adapter.py              # Pandas → Backtrader conversion
-  strategy_comparison.py       # Multi-strategy comparison engine
-  validation/
-    pipeline.py                # ValidationPipeline for compare-single mode
-    stages/
-      basic_metrics.py         # Advanced metrics calculation
+  strategy_comparison.py         # Multi-strategy comparison engine + CSV export
+  chart_generation.py            # Portfolio value + drawdown charts
+  data_adapter.py                # Pandas → Backtrader PandasData conversion
+  runner.py                      # Legacy single-strategy runner (unused)
+  validation/                    # Legacy ValidationPipeline (unused)
 
 data/
-  alpaca_data.py               # Fetches OHLCV bars from Alpaca API
+  alpaca_data.py                 # Fetch daily/minute bars from Alpaca API
+  alpaca_cache.py                # SQLite cache layer (2.6GB, gitignored)
 
 strategies/
-  dca.py                       # Dollar-Cost Averaging
-  buy_and_hold.py              # Buy & Hold
-  trendfollow.py               # Trend Following
-  meanreversion.py             # Mean Reversion
-  dinamica.py                  # Dinámica (experimental)
-  tacticaltrenddip.py          # Tactical Trend Dip
+  base_strategy.py               # TradeTrackingMixin for trade analytics
+  dca.py                         # Dollar-Cost Averaging
+  buy_and_hold.py                # Buy & Hold
+  intraday_volatility_bands.py  # Gestión Activa (intraday swing trading)
+  deprecated/                    # 13 deprecated strategies + README
+
+scripts/
+  analyze_trades.py              # Post-processing: trade analytics
+  test_cash_periods.py           # Debug: verify cash period behavior
+
+tests/
+  test_compare_multi.py          # Integration tests for compare-multi
+
+global_comparison/               # Output: CSV results (created on run)
+charts/                          # Output: equity curves (created on run)
+drawdown_charts/                 # Output: drawdown charts (created on run)
+```
+
+## Database Caching
+
+**Location:** `data/alpaca_cache.db` (SQLite, ~2.6GB, gitignored)
+
+**How it works:**
+- All data fetches go through cache layer first
+- Historical data is immutable → cache forever strategy
+- Eliminates redundant API calls across runs
+- Parallel execution pre-fetches data to avoid write conflicts
+
+**Cache structure:**
+- `daily_bars` table: (symbol, date) primary key
+- `minute_bars` table: (symbol, timestamp) primary key
+
+**Force refresh:**
+```bash
+python main.py compare-multi --refresh-cache
 ```
 
 ## Configuration
@@ -198,33 +240,83 @@ Edit `config.py` to modify:
 - `COMMISSION_DEFAULT`: Commission rate (default: 0.0002 = 0.02%)
 - `SLIPPAGE_DEFAULT`: Slippage rate (default: 0.0003 = 0.03%)
 
+## Testing
+
+Run integration tests:
+```bash
+python tests/test_compare_multi.py
+```
+
+Tests verify:
+- Compare-multi execution on single symbol
+- Parallel mode with multiple symbols
+- Output directory creation
+- CSV and chart generation
+
+See `tests/README.md` for details.
+
 ## Type Checking
 
 ```bash
 mypy .
 ```
 
-Configured in `mypy.ini` targeting Python 3.11 with `ignore_missing_imports = True`.
+Configured in `mypy.ini` targeting Python 3.13 with `ignore_missing_imports = True`.
 
 ## Adding a New Strategy
 
-1. Create `strategies/your_strategy.py` - subclass `bt.Strategy`
-2. Implement `next()` for per-bar logic
-3. Implement `stop()` for end-of-run reporting (must respect `self.p.show_plot`)
-4. Add `show_plot=True` parameter to strategy params
-5. Register in `main.py`'s `STRATEGY_REGISTRY`:
+1. **Create strategy file:** `strategies/your_strategy.py`
+   - Subclass `bt.Strategy` or inherit `TradeTrackingMixin` for trade analytics
+   - Implement `__init__()`, `next()`, `stop()`
+   - For intraday strategies: use `self.datas[0]` (minute) and `self.datas[1]` (daily)
+
+2. **Register in commands.py:**
    ```python
+   from strategies.your_strategy import YourStrategy
+
    STRATEGY_REGISTRY = {
+       "yourname": ("Display Name", YourStrategy, "daily"),  # or "minute"
        # ... existing entries
-       "yourstrategy": ("YourStrategy", YourStrategyClass),
    }
    ```
-6. Update parameter handling in `backtesting/strategy_comparison.py` if needed
 
-## License
+3. **Test:**
+   ```bash
+   python main.py compare-multi --symbol SPY --start 2020-01-01 --end 2023-12-31
+   ```
 
-[Add your license here]
+**Multi-timeframe strategies:**
+- Set timeframe to `"minute"` in registry
+- Strategy receives `datas[0]` = minute bars, `datas[1]` = daily bars
+- See `strategies/intraday_volatility_bands.py` for example
 
-## Contributing
+## Utility Scripts
 
-[Add contribution guidelines here]
+Located in `scripts/` directory:
+
+### analyze_trades.py
+Post-processing tool for trade-level analytics:
+```bash
+python scripts/analyze_trades.py SPY
+```
+
+Outputs: win rate, avg win/loss %, P&L breakdown, exit reasons, best/worst trades, risk/reward ratio.
+
+### test_cash_periods.py
+Debug tool to verify cash period behavior in intraday strategies. Checks portfolio value = cash when no position held.
+
+## Performance Notes
+
+**Parallel execution speedup:**
+- 23 symbols, 8 cores: ~3-4 minutes vs ~23 minutes sequential
+- Pre-fetch phase: ~2 minutes for all data
+- Actual backtests: parallel across CPU cores
+
+**Cache benefits:**
+- First run: fetches from API (~2-3 min for 23 symbols)
+- Subsequent runs: cache hit (~10-15 seconds)
+- Cache size: ~2.6GB for 10 years of daily + minute data
+
+**Memory usage:**
+- Sequential: ~500MB peak
+- Parallel (8 workers): ~2-3GB peak
