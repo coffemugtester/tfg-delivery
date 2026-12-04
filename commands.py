@@ -54,7 +54,7 @@ DEFAULT_ASSETS = [
     "EXPE",
     "NCLH",
     "MMYT",
-    "TNL",
+    # "TNL",
     "LIND",
     "TRIP",
     "DAL",
@@ -339,7 +339,7 @@ def handle_compare_multi_command(
     use_parallel = args.parallel and len(symbols) > 1
 
     if use_parallel:
-        print(f"\n🚀 PARALLEL MODE: Using up to {os.cpu_count()} workers\n")
+        print(f"\nPARALLEL MODE: Using up to {os.cpu_count()} workers\n")
 
         # Pre-fetch all data to avoid cache conflicts
         prefetch_data_for_symbols(symbols, start, end, refresh_cache=args.refresh_cache)

@@ -8,6 +8,10 @@ These strategies were removed from the active registry but kept for reference an
 
 ### Recently Deprecated (moved from active registry)
 
+**overnight_gap.py** - Overnight Gap
+- Reason: Experimental strategy deprecated after initial testing
+- Type: Minute timeframe, buys at market close (15:59 ET) and sells at market open (09:30 ET)
+
 **tacticalatrmonthly.py** - Corrección Táctica
 - Reason: Lower returns and higher drawdown than IntradayVolatilityBands
 - Type: Daily timeframe with ATR-based scaling
